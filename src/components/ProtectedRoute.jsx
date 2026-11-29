@@ -1,9 +1,10 @@
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '@/lib/AuthContext';
 
-export default function ProtectedRoute({ unauthenticatedElement }) {
+export default function ProtectedRoute() {
   const { isAuthenticated, isLoadingAuth } = useAuth();
+  const { pathname, search } = useLocation();
 
   if (isLoadingAuth) {
     return (
@@ -12,6 +13,11 @@ export default function ProtectedRoute({ unauthenticatedElement }) {
       </div>
     );
   }
-  if (!isAuthenticated) return unauthenticatedElement || <Navigate to="/login" replace />;
+  if (!isAuthenticated) {
+    // Guarda o destino para voltar a ele depois do login (validado por safeReturnTo).
+    const returnTo = pathname + search;
+    const query = returnTo === '/' ? '' : `?returnTo=${encodeURIComponent(returnTo)}`;
+    return <Navigate to={`/login${query}`} replace />;
+  }
   return <Outlet />;
 }
