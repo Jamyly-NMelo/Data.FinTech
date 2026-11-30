@@ -35,6 +35,15 @@ const ENTITY_LABELS = {
 };
 const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
+// O registro de auditoria é complementar: se o servidor não o aceitar, o backup continua.
+const recordAudit = async (event) => {
+  try {
+    await post('audit.record', { event });
+  } catch (error) {
+    console.warn('Auditoria do backup não registrada:', error.message);
+  }
+};
+
 export default function Backup() {
   const { refresh } = useWorkspace();
   const { user } = useAuth();
@@ -55,7 +64,7 @@ export default function Backup() {
     try {
       const collections = await exportWorkspaceData();
       const payload = buildBackupPayload(collections, { generated_by: user?.email || null });
-      await post('audit.record', { event: 'backup.export' });
+      await recordAudit('backup.export');
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -144,9 +153,9 @@ export default function Backup() {
 
     setRestoring(true);
     try {
-      await post('audit.record', { event: 'backup.restore.start' });
+      await recordAudit('backup.restore.start');
       await restoreBackupText(fileText, (data) => replaceWorkspaceData(data, { onProgress: setProgress }));
-      await post('audit.record', { event: 'backup.restore' });
+      await recordAudit('backup.restore');
       await refresh();
       setResult(null);
       setFileName('');

@@ -3,6 +3,7 @@
 ## Arquitetura e segurança
 
 - O backend ativo é `apps-script/Codigo.gs`, com dados no Google Sheets. Preserve o contrato `auth.*` e `records.*` usado pelo frontend.
+- O navegador fala só com `/api` (`functions/api.js`). `GATEWAY_SECRET` existe apenas no servidor e o token de sessão fica em cookie HttpOnly.
 - O Apps Script autentica e autoriza cada operação. Não confie em identidade, proprietário ou papel enviados pelo navegador; valide entidade, referências e permissões no backend.
 - O login Google usa Google Identity Services no frontend e a ação `auth.googleLogin` no Apps Script.
 - Configure o ID público do OAuth Web em `VITE_GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_ID`. Não coloque segredos em variáveis `VITE_*`, pois elas são expostas no bundle.
@@ -16,7 +17,7 @@
 - `npm run dev` inicia o frontend Vite.
 - `npm run lint` executa o ESLint.
 - `npm run build` compila a aplicação para produção.
-- `node --test src/lib/finance/tests/*.test.js` executa os testes da lógica financeira.
+- `node --test` executa os testes da lógica financeira e da função `/api`.
 - O Apps Script é implantado separadamente; siga `README.md` para configuração do Web App, das propriedades do script e do OAuth.
 
 ## Convenções

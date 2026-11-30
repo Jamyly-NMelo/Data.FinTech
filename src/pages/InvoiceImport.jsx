@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { usePreferences } from '@/lib/preferences';
 import { useWorkspace } from '@/lib/workspace';
 import api, { post } from '@/services/api';
+import { createRecords, deleteRecords } from '@/lib/data';
 import {
   ITEM_TYPE,
   ITEM_TYPE_LABELS,
@@ -184,13 +185,7 @@ export default function InvoiceImport() {
         notes: document.warnings.join(' '),
       };
 
-      const createdTransactions = await post('records.bulkCreate', {
-        entity: 'Transaction',
-        values: selectedTransactions,
-      });
-      if (!Array.isArray(createdTransactions)) {
-        throw new Error('O servidor não confirmou os lançamentos da fatura.');
-      }
+      const createdTransactions = await createRecords('Transaction', selectedTransactions);
       try {
         await post('records.create', {
           entity: 'CardInvoice',
@@ -203,10 +198,7 @@ export default function InvoiceImport() {
         const transactionIds = createdTransactions.map((transaction) => transaction.id).filter(Boolean);
         if (transactionIds.length) {
           try {
-            await post('records.deleteMany', {
-              entity: 'Transaction',
-              query: { id: { $in: transactionIds } },
-            });
+            await deleteRecords('Transaction', transactionIds);
           } catch (rollbackError) {
             throw new Error(
               `A fatura não foi salva (${invoiceError.message}) e não foi possível remover os lançamentos criados (${rollbackError.message}).`,

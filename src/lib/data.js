@@ -3,7 +3,30 @@
 import api from '@/services/api';
 import { ENTITY_SCHEMAS, buildBackupPayload, replaceBackupData, toInsertable } from '@/lib/finance/backup';
 
-const CHUNK_SIZE = 100;
+// Limites do Apps Script: o resultado de cada gravação é guardado numa única célula
+// (até 50 mil caracteres) e cada exclusão aceita no máximo 200 IDs.
+const MAX_BATCH_ITEMS = 50;
+const MAX_BATCH_CHARS = 35000;
+const SYSTEM_CHARS_PER_RECORD = 300;
+const DELETE_BATCH = 200;
+
+const splitForCreate = (values) => {
+  const batches = [];
+  let batch = [];
+  let size = 0;
+  values.forEach((value) => {
+    const cost = JSON.stringify(value).length + SYSTEM_CHARS_PER_RECORD;
+    if (batch.length && (batch.length >= MAX_BATCH_ITEMS || size + cost > MAX_BATCH_CHARS)) {
+      batches.push(batch);
+      batch = [];
+      size = 0;
+    }
+    batch.push(value);
+    size += cost;
+  });
+  if (batch.length) batches.push(batch);
+  return batches;
+};
 
 /** Ordem de gravação: coleções referenciadas primeiro. */
 export const RESTORE_ORDER = [
@@ -49,12 +72,48 @@ export async function fetchAll(entity, query = {}, { sort = '-created_date', pag
 
 export const countRecords = (entity, query = {}) => api.get('records.count', { entity, query });
 export const createRecord = (entity, values) => api.post('records.create', { entity, values });
-export const createRecords = (entity, values = []) => api.post('records.bulkCreate', { entity, values });
 export const updateRecord = (entity, id, values) => api.post('records.update', { entity, id, values });
 export const deleteRecord = (entity, id) => api.post('records.delete', { entity, id });
-export const deleteRecords = (entity, ids = []) =>
-  ids.length ? api.post('records.deleteMany', { entity, query: { id: { $in: ids } } }) : Promise.resolve(null);
-export const deleteAllOf = (entity) => api.post('records.deleteMany', { entity, query: {} });
+export const deleteRecords = async (entity, ids = []) => {
+  const unique = [...new Set(ids.filter(Boolean))];
+  for (let index = 0; index < unique.length; index += DELETE_BATCH) {
+    const batch = unique.slice(index, index + DELETE_BATCH);
+    await api.post('records.deleteMany', { entity, ids: batch, expected_count: batch.length, confirmation: 'DELETE' });
+  }
+  return { deleted: unique.length };
+};
+
+/** Grava em lotes. Se um lote falhar, remove o que os anteriores criaram. */
+export const createRecords = async (entity, values = []) => {
+  const created = [];
+  try {
+    for (const batch of splitForCreate(values)) {
+      const result = await api.post('records.bulkCreate', { entity, values: batch });
+      if (!Array.isArray(result)) throw new Error('O servidor não confirmou a gravação.');
+      created.push(...result);
+    }
+  } catch (error) {
+    if (created.length) {
+      try {
+        await deleteRecords(entity, created.map((record) => record.id));
+      } catch (rollbackError) {
+        throw new Error(`${error.message} Parte dos registros foi gravada e não pôde ser removida (${rollbackError.message}).`);
+      }
+    }
+    throw error;
+  }
+  return created;
+};
+
+export const deleteAllOf = async (entity) => {
+  // Sempre relê a primeira página: os registros apagados deixam de aparecer.
+  for (let round = 0; round < 500; round += 1) {
+    const { items } = await fetchPage(entity, {}, { limit: DELETE_BATCH });
+    if (items.length === 0) return;
+    await deleteRecords(entity, items.map((record) => record.id));
+  }
+  throw new Error(`Não foi possível limpar todos os registros de ${entity}.`);
+};
 
 /** Conjunto de trabalho usado pelos indicadores e gráficos. */
 export async function loadWorkspaceData() {
@@ -138,15 +197,11 @@ async function writeCollections(collections) {
       return record;
     });
 
-    for (let index = 0; index < prepared.length; index += CHUNK_SIZE) {
-      const chunk = prepared.slice(index, index + CHUNK_SIZE);
-      const created = await api.post('records.bulkCreate', { entity, values: chunk });
-      const createdList = Array.isArray(created) ? created : created?.items || [];
-      createdList.forEach((record, offset) => {
-        const source = rows[index + offset]?.__source_id || rows[index + offset]?.id;
-        if (source && record?.id) idMap.set(`${entity}:${source}`, record.id);
-      });
-    }
+    const created = await createRecords(entity, prepared);
+    created.forEach((record, index) => {
+      const source = rows[index]?.__source_id || rows[index]?.id;
+      if (source && record?.id) idMap.set(`${entity}:${source}`, record.id);
+    });
   }
 
   return idMap;
